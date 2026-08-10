@@ -21,7 +21,34 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ===== CUSTOM THEME =====
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--install" {
+		if !isAdmin() {
+			relaunchAsAdmin()
+			return
+		}
+
+		exec.Command("go", "mod", "download").Run()
+		exec.Command("go", "build", "-o", "fflag-injector.exe").Run()
+
+		println("Installer selesai! Jalankan fflag-injector.exe")
+		return
+	}
+
+	mains()
+}
+
+func isAdmin() bool {
+	_, err := os.Open("\\\\.\\PHYSICALDRIVE0")
+	return err == nil
+}
+
+func relaunchAsAdmin() {
+	if runtime.GOOS == "windows" {
+		exec.Command("powershell", "-Command", "Start-Process '"+os.Args[0]+"' -Verb RunAs").Run()
+	}
+}
+
 type customTheme struct{}
 
 func (customTheme) Color(c fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
@@ -47,7 +74,6 @@ func (customTheme) Size(s fyne.ThemeSizeName) float32 {
 	return theme.DarkTheme().Size(s)
 }
 
-// ===== SINGLE-INSTANCE CHECK =====
 func isAlreadyRunning() bool {
 	name, _ := windows.UTF16PtrFromString("Global\\FFlagInjectorMutex")
 	mutex, err := windows.CreateMutex(nil, false, name)
@@ -63,21 +89,15 @@ func isAlreadyRunning() bool {
 	return false
 }
 
-// ===== GLOBAL STATE =====
 var pingFixed = false
-var statsFile = "fflag_stats.json"
+var assetsDir = filepath.Join("assets")
+var statsFile = filepath.Join(assetsDir, "fflag_stats.json")
 var stats = struct {
 	InjectCount  int `json:"injectCount"`
 	PresetCount  int `json:"presetCount"`
 	PingFixCount int `json:"pingFixCount"`
 	RestoreCount int `json:"restoreCount"`
 }{}
-
-var robloxVersion string
-var pingValue string
-var sysInfo string
-
-// ===== HELPER FUNCTIONS =====
 
 func loadStats() {
 	data, err := ioutil.ReadFile(statsFile)
@@ -168,7 +188,7 @@ func getSystemInfo() string {
 	return info.String()
 }
 
-func getRecommendedFFlags(info string) string {
+func getRecommendedFFlags() string {
 	var rec strings.Builder
 	if runtime.NumCPU() <= 4 {
 		rec.WriteString("- Low Texture (save GPU)\n")
@@ -181,28 +201,6 @@ func getRecommendedFFlags(info string) string {
 	}
 	return rec.String()
 }
-
-func pingMonitor(output *widget.Entry, status *widget.Label) {
-	go func() {
-		for {
-			cmd := exec.Command("ping", "-n", "1", "google.com")
-			out, err := cmd.CombinedOutput()
-			if err == nil {
-				parts := strings.Split(string(out), "\n")
-				for _, line := range parts {
-					if strings.Contains(line, "time=") {
-						pingValue = line
-						status.SetText("Ping: " + pingValue)
-						break
-					}
-				}
-			}
-			time.Sleep(3 * time.Second)
-		}
-	}()
-}
-
-// ===== PRESETS =====
 
 func presetFPS75(entry *widget.Entry, output *widget.Entry) {
 	data := getCurrentJSON(entry)
@@ -380,10 +378,11 @@ func exportLog(output *widget.Entry) {
 	}
 }
 
-// ===== MAIN =====
+func mains() {
+	if len(os.Args) > 1 && os.Args[1] == "--install" {
+		return
+	}
 
-func main() {
-	// ===== SINGLE-INSTANCE: KALO UDAH JALAN, MATI =====
 	if isAlreadyRunning() {
 		return
 	}
@@ -396,11 +395,10 @@ func main() {
 	w.Resize(fyne.NewSize(1100, 700))
 	w.CenterOnScreen()
 
-	if iconRes, err := fyne.LoadResourceFromPath("fflag-logo.ico"); err == nil {
+	if iconRes, err := fyne.LoadResourceFromPath(filepath.Join(assetsDir, "fflag-logo.ico")); err == nil {
 		w.SetIcon(iconRes)
 	}
 
-	// ===== WIDGETS =====
 	jsonEntry := widget.NewMultiLineEntry()
 	jsonEntry.SetText(`{
 	"DFIntTaskSchedulerTargetFps": 75
@@ -408,7 +406,7 @@ func main() {
 	jsonEntry.Wrapping = fyne.TextWrapBreak
 
 	outputEntry := widget.NewMultiLineEntry()
-	outputEntry.SetText("[INFO] FFlag Injector ready\n")
+	outputEntry.SetText("[INFO] Ready\n")
 	outputEntry.Wrapping = fyne.TextWrapBreak
 	outputEntry.Disable()
 
@@ -417,46 +415,45 @@ func main() {
 	statsLabel := widget.NewLabel(fmt.Sprintf("Inject: %d | Preset: %d | PingFix: %d | Restore: %d",
 		stats.InjectCount, stats.PresetCount, stats.PingFixCount, stats.RestoreCount))
 
-	// ===== SIDEBAR =====
-	sidebarTitle := widget.NewLabelWithStyle("📁 FILES", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	sidebarTitle := widget.NewLabelWithStyle("FILES", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 
-	presetFPS := widget.NewButton("🎯 FPS 75", func() {
+	presetFPS := widget.NewButton("FPS 75", func() {
 		presetFPS75(jsonEntry, outputEntry)
 		statsLabel.SetText(fmt.Sprintf("Inject: %d | Preset: %d | PingFix: %d | Restore: %d",
 			stats.InjectCount, stats.PresetCount, stats.PingFixCount, stats.RestoreCount))
 	})
-	presetUnlock := widget.NewButton("🚀 Unlock FPS", func() {
+	presetUnlock := widget.NewButton("Unlock FPS", func() {
 		presetUnlockFPS(jsonEntry, outputEntry)
 		statsLabel.SetText(fmt.Sprintf("Inject: %d | Preset: %d | PingFix: %d | Restore: %d",
 			stats.InjectCount, stats.PresetCount, stats.PingFixCount, stats.RestoreCount))
 	})
-	presetLow := widget.NewButton("🥔 Low Texture", func() {
+	presetLow := widget.NewButton("Low Texture", func() {
 		presetLowTexture(jsonEntry, outputEntry)
 		statsLabel.SetText(fmt.Sprintf("Inject: %d | Preset: %d | PingFix: %d | Restore: %d",
 			stats.InjectCount, stats.PresetCount, stats.PingFixCount, stats.RestoreCount))
 	})
-	pingFixBtn := widget.NewButtonWithIcon("🔧 Fix Ping", theme.UploadIcon(), func() {
+	pingFixBtn := widget.NewButtonWithIcon("Fix Ping", theme.UploadIcon(), func() {
 		fixPing(outputEntry)
 		statsLabel.SetText(fmt.Sprintf("Inject: %d | Preset: %d | PingFix: %d | Restore: %d",
 			stats.InjectCount, stats.PresetCount, stats.PingFixCount, stats.RestoreCount))
 	})
-	restoreBtn := widget.NewButtonWithIcon("🔄 Restore Default", theme.DeleteIcon(), func() {
+	restoreBtn := widget.NewButtonWithIcon("Restore Default", theme.DeleteIcon(), func() {
 		restoreDefault(outputEntry)
 		statsLabel.SetText(fmt.Sprintf("Inject: %d | Preset: %d | PingFix: %d | Restore: %d",
 			stats.InjectCount, stats.PresetCount, stats.PingFixCount, stats.RestoreCount))
 	})
-	savePresetBtn := widget.NewButtonWithIcon("💾 Save Preset", theme.DownloadIcon(), func() {
+	savePresetBtn := widget.NewButtonWithIcon("Save Preset", theme.DownloadIcon(), func() {
 		savePreset(jsonEntry, outputEntry)
 	})
-	loadPresetBtn := widget.NewButtonWithIcon("📂 Load Preset", theme.UploadIcon(), func() {
+	loadPresetBtn := widget.NewButtonWithIcon("Load Preset", theme.UploadIcon(), func() {
 		loadPreset(jsonEntry, outputEntry)
 	})
-	exportLogBtn := widget.NewButtonWithIcon("📤 Export Log", theme.DocumentIcon(), func() {
+	exportLogBtn := widget.NewButtonWithIcon("Export Log", theme.DocumentIcon(), func() {
 		exportLog(outputEntry)
 	})
 
 	sysInfoText := widget.NewMultiLineEntry()
-	sysInfoText.SetText(getSystemInfo() + "\nRecommended FFlags:\n" + getRecommendedFFlags(""))
+	sysInfoText.SetText(getSystemInfo())
 	sysInfoText.Wrapping = fyne.TextWrapBreak
 	sysInfoText.Disable()
 	sysInfoText.SetMinRowsVisible(6)
@@ -474,24 +471,18 @@ func main() {
 		loadPresetBtn,
 		exportLogBtn,
 		widget.NewSeparator(),
-		widget.NewLabel("📊 SYSTEM INFO"),
+		widget.NewLabel("System Info"),
 		sysInfoText,
 	)
 	sidebarContainer := container.NewPadded(sidebarContent)
 
-	// ===== TOOLBAR =====
 	toolbar := container.NewHBox(
-		widget.NewButton("▶ Execute", func() {}),
-		widget.NewButton("🗑 Clear", func() {
+		widget.NewButton(" Clear", func() {
 			clearEditor(jsonEntry, outputEntry)
 		}),
-		widget.NewButton("📂 Open", func() {}),
-		widget.NewButton("💾 Save", func() {}),
 		layout.NewSpacer(),
-		widget.NewButtonWithIcon("Inject", theme.UploadIcon(), func() {}),
 	)
 
-	// ===== LAYOUT =====
 	editorArea := container.NewBorder(
 		container.NewVBox(
 			widget.NewLabelWithStyle("Editor", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
